@@ -12,6 +12,10 @@ function M.set_adjusting(value)
   return true
 end
 
+function M.highlight()
+  return adjusting and "WinBoxAdjustBoundary" or "WinBoxBoundary"
+end
+
 local function add(ranges, axis, start, stop, cell)
   if start < stop then
     ranges[#ranges + 1] = { axis = axis, start = start, stop = stop, cell = cell }
@@ -109,7 +113,7 @@ local function paint(row, col, width, lines)
   })
   if ok then
     -- Both immediate and scheduled redraws use the current adjustment state.
-    local hl = adjusting and "WinBoxAdjustBoundary" or "WinBoxBoundary"
+    local hl = M.highlight()
     vim.wo[win].winhighlight = "Normal:" .. hl .. ",NormalNC:" .. hl
     overlays[#overlays + 1] = { win = win }
   else

@@ -1,4 +1,5 @@
 local boundary = require("win_box.boundary")
+local winbar = require("win_box.winbar")
 local picker = require("win_box.picker")
 local actions = require("win_box.actions")
 local ratio = require("win_box.ratio")
@@ -7,6 +8,7 @@ local M = {}
 
 local defaults = {
   boundary = true,
+  boundary_mode = "shared",
   keep_ratio = true,
   picker = { style = "plain" },
   ignore_filetypes = { "TelescopePrompt" },
@@ -32,10 +34,13 @@ function M.setup(opts)
   assert(type(configured.picker) == "table"
       and (configured.picker.style == "plain" or configured.picker.style == "large"),
     'win-box: picker.style must be "plain" or "large"')
+  assert(configured.boundary_mode == "shared" or configured.boundary_mode == "winbar",
+    'win-box: boundary_mode must be "shared" or "winbar"')
   options = configured
   keys.current = configured_keys
   picker.style = options.picker.style
   apply_colors()
+  winbar.setup(options)
   local group = vim.api.nvim_create_augroup("WinBox", { clear = true })
   vim.api.nvim_create_autocmd("ColorScheme", { group = group, callback = apply_colors })
   if options.keep_ratio then
@@ -61,6 +66,7 @@ function M.adjust()
   if not boundary.set_adjusting(true) then return false end
   local function redraw()
     boundary.draw(options)
+    if options.boundary_mode == "winbar" then vim.cmd.redrawstatus() end
     vim.cmd.redraw()
   end
   local ok, result = pcall(actions.adjust, redraw)

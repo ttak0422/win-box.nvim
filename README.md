@@ -20,6 +20,23 @@ win_box.setup({
 
 Highlights accept a group name or a highlight table. They apply only to the plugin's borders and labels. Focused shared edges use heavy one-cell lines where supported, falling back to a one-cell separator. Existing split junctions join the heavy focused edges to the lighter neighboring edges. No exterior or floating pane frame is added. Horizontal edges are colored with a global statusline (`laststatus=3`), or when `laststatus=0` and the separator window explicitly uses the blank statusline `%=`. Content-bearing statuslines are left alone. During `adjust()`, the same edges use `highlights.adjust_boundary` and return to `highlights.boundary` when resizing ends. Both respect `boundary = false` and `ignore_filetypes`.
 
+## Top edges with winbar
+
+The default `boundary_mode = "shared"` keeps the existing shared-edge layout.
+Opt in to a native top edge in every split, including the topmost and only pane:
+
+```lua
+require("win_box").setup({ boundary_mode = "winbar" })
+```
+
+The winbar shows the filename and modified marker, with a heavier line for
+the focused pane. It adds no windows or mappings, and keeps the shared edges
+and statuslines in place. An existing global or window-local `winbar` takes
+precedence over the built-in one. If another plugin renders your winbar,
+configure its filename and line there. When the built-in winbar is active,
+ignored filetypes use an empty row; floating windows do not inherit it.
+`boundary = false` disables both styles.
+
 ## Picker appearance
 
 The default picker shows a single character. Use

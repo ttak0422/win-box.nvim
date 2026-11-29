@@ -6,7 +6,7 @@ import msgpack
 
 
 p = subprocess.Popen(
-    ["nvim", "--headless", "--embed", "-u", "NONE", "-i", "NONE"],
+    ["nvim", "--headless", "--embed", "-n", "-u", "NONE", "-i", "NONE"],
     stdin=subprocess.PIPE, stdout=subprocess.PIPE,
 )
 reader = msgpack.Unpacker(raw=False)
@@ -465,6 +465,91 @@ try:
     tick()
     assert lua("return accepted_resize == false and vim.api.nvim_get_current_win() == resize_origin")
     assert lua("return vim.api.nvim_win_get_width(resize_origin)") == width + 1
+    redraws.clear()
+    headers = lua("""
+      vim.cmd.tabnew()
+      local api = vim.api
+      local wb = require("win_box")
+      local top_left = api.nvim_get_current_win()
+      api.nvim_buf_set_name(0, "100%猫.lua")
+      vim.bo.modified = true
+      vim.cmd.vnew("right.lua")
+      local right = api.nvim_get_current_win()
+      api.nvim_set_current_win(top_left)
+      vim.cmd.new("lower.lua")
+      local lower = api.nvim_get_current_win()
+      api.nvim_set_current_win(top_left)
+      local native_layout = vim.fn.winlayout()
+      local original_fillchars = vim.o.fillchars
+      local original_statusline = vim.o.statusline
+      assert(vim.go.winbar == "")
+      wb.setup({ boundary_mode = "winbar" })
+      assert(vim.deep_equal(native_layout, vim.fn.winlayout()))
+      assert(vim.o.fillchars == original_fillchars and vim.o.statusline == original_statusline)
+      local opts = { use_winbar = true, highlights = true }
+      for _, win in ipairs({top_left, right, lower}) do
+        opts.winid = win
+        local line = api.nvim_eval_statusline(vim.go.winbar, opts)
+        assert(line.width == api.nvim_win_get_width(win), vim.inspect(line))
+        assert(line.highlights[1].group == (win == top_left and "WinBoxBoundary" or "WinBarNC"),
+          vim.inspect(line))
+        assert(vim.fn.getwininfo(win)[1].winbar == 1)
+      end
+      vim.cmd.redraw()
+      _G.winbar_test = {top_left, right, lower}
+      return winbar_test
+    """)
+    tick()
+    grids = {}
+    top_rows = {}
+    for event in redraws:
+        if event[0] == "win_pos":
+            for grid, handle, *_rest in event[1:]:
+                if isinstance(handle, msgpack.ExtType):
+                    handle = msgpack.unpackb(handle.data)
+                grids[handle] = grid
+        elif event[0] == "grid_line":
+            for grid, row, col, cells, *_rest in event[1:]:
+                if row == 0 and col == 0:
+                    top_rows[grid] = "".join(cell[0] * (cell[2] if len(cell) == 3 else 1) for cell in cells)
+    for win, expected in zip(headers, ["━ 100%猫.lua[+]", "─ right.lua", "─ lower.lua"]):
+        assert top_rows[grids[win]].startswith(expected), top_rows
+
+    resize(lua("return vim.o.columns") + 12)
+    lua("""
+      local api = vim.api
+      local wb = require("win_box")
+      local top_left, right, lower = unpack(winbar_test)
+      local rendered = api.nvim_eval_statusline(vim.go.winbar, {winid = right, use_winbar = true})
+      assert(rendered.width == api.nvim_win_get_width(right))
+      local float = api.nvim_open_win(api.nvim_create_buf(false, true), false,
+        {relative = "editor", width = 15, height = 2, row = 2, col = 2, style = "minimal"})
+      assert(vim.fn.getwininfo(float)[1].winbar == 0)
+      api.nvim_win_close(float, true)
+      vim.cmd.wincmd("l")
+      assert(api.nvim_get_current_win() == right, "native wincmd must ignore border overlays")
+      local adjust = require("win_box.boundary")
+      adjust.set_adjusting(true)
+      local line = api.nvim_eval_statusline(vim.go.winbar, {winid = right, use_winbar = true, highlights = true})
+      assert(line.highlights[1].group == "WinBoxAdjustBoundary")
+      adjust.set_adjusting(false)
+      api.nvim_set_current_win(lower)
+      vim.wo[lower].winbar = "KEEP_LOCAL_HUD"
+      local override = vim.wo[lower].winbar
+      wb.setup({ boundary_mode = "winbar", boundary = false })
+      assert(vim.go.winbar == "" and vim.wo[lower].winbar == override)
+      vim.go.winbar = "KEEP_GLOBAL_HUD"
+      wb.setup({ boundary_mode = "winbar" })
+      assert(vim.go.winbar == "KEEP_GLOBAL_HUD" and vim.wo[lower].winbar == override)
+      wb.setup()
+      assert(vim.go.winbar == "KEEP_GLOBAL_HUD", "must not clear another winbar")
+      vim.go.winbar = ""
+      wb.setup({ boundary_mode = "winbar" })
+      assert(vim.go.winbar ~= "")
+      wb.setup()
+      assert(vim.go.winbar == "" and vim.wo[lower].winbar == override)
+    """)
+    print("win-box multigrid: native winbar edges, filenames, and override preservation")
     print("win-box multigrid: shared edges/joins, UI2 resize/ratio, HUD/status guard, framed ANSI Compact and fallback")
 finally:
     p.terminate()
