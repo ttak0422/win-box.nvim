@@ -37,27 +37,41 @@ local function arms(ranges, row, col)
   return result
 end
 
+function M.vertical_bridge(active, all, row, col)
+  local near = arms(all, row, col)
+  local accent = arms(active, row, col)
+  return near[3] and near[4], accent[3] or accent[4]
+end
+
+function M.glyph(active, all, row, col, allow_straight)
+  local near = arms(all, row, col)
+  local accent = arms(active, row, col)
+  local horizontal = near[1] or near[2]
+  local vertical = near[3] or near[4]
+  local glyph
+  if horizontal and vertical then
+    local weights = {}
+    for i = 1, 4 do
+      weights[i] = accent[i] and "2" or near[i] and "1" or "0"
+    end
+    glyph = shapes[table.concat(weights)]
+  elseif allow_straight and near[3] and near[4] then
+    glyph = (accent[3] or accent[4]) and "┃" or "│"
+  end
+  if not glyph then return end
+  local fallback = horizontal and "+" or "|"
+  return vim.fn.strdisplaywidth(glyph) == 1 and glyph or fallback,
+    accent[1] or accent[2] or accent[3] or accent[4]
+end
+
 function M.cells(active, all, available)
   local cells, seen = {}, {}
   local function add(row, col)
     local point = row .. ":" .. col
     if seen[point] or not available(row, col) then return end
     seen[point] = true
-    local near = arms(all, row, col)
-    local accent = arms(active, row, col)
-    if not (near[1] or near[2]) or not (near[3] or near[4]) then return end
-    local weights = {}
-    for i = 1, 4 do
-      weights[i] = accent[i] and "2" or near[i] and "1" or "0"
-    end
-    local glyph = shapes[table.concat(weights)]
-    if glyph then
-      cells[#cells + 1] = {
-        row = row,
-        col = col,
-        char = vim.fn.strdisplaywidth(glyph) == 1 and glyph or "+",
-      }
-    end
+    local glyph = M.glyph(active, all, row, col)
+    if glyph then cells[#cells + 1] = { row = row, col = col, char = glyph } end
   end
   for _, range in ipairs(active) do
     if range.axis == "h" then

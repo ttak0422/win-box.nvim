@@ -26,18 +26,20 @@ local function blank_separator(win)
   return vim.wo[win].statusline:match("^%s*%%=%s*$") ~= nil
 end
 
-local function boxes(windows, horizontal)
+local function boxes(windows, horizontal, managed_winbar)
   local result = {}
   for _, win in ipairs(windows) do
     local box = layout.rect(win)
     box.horizontal = horizontal == true or (horizontal == "blank" and blank_separator(win))
-    box.status = vim.fn.getwininfo(win)[1].status_height
+    local info = vim.fn.getwininfo(win)[1]
+    box.status = info.status_height
+    box.winbar = managed_winbar and info.winbar == 1 and managed_winbar(win)
     result[win] = box
   end
   return result
 end
 
-local function pair(ranges, a, b)
+local function pair(ranges, a, b, covered)
   local top, bottom = math.max(a.top, b.top), math.min(a.bottom, b.bottom)
   if a.right + 1 == b.left then
     add(ranges, "v", top, bottom, a.right)
@@ -46,9 +48,9 @@ local function pair(ranges, a, b)
   end
   local left, right = math.max(a.left, b.left), math.min(a.right, b.right)
   if a.bottom + 1 == b.top and a.horizontal then
-    add(ranges, "h", left, right, a.bottom)
+    add(b.winbar and covered or ranges, "h", left, right, a.bottom)
   elseif b.bottom + 1 == a.top and b.horizontal then
-    add(ranges, "h", left, right, b.bottom)
+    add(a.winbar and covered or ranges, "h", left, right, b.bottom)
   end
 end
 
@@ -66,23 +68,27 @@ function M.segments(focused, windows, horizontal)
   return focused_segments(focused, windows, boxes(windows, horizontal))
 end
 
-local function junction_cells(active, windows, rects)
-  local all = {}
-  for i = 1, #windows do
-    for j = i + 1, #windows do
-      pair(all, rects[windows[i]], rects[windows[j]])
+local function separator_cell(rects, row, col)
+  -- Never paint a buffer, winbar, or text-bearing statusline cell.
+  for _, rect in pairs(rects) do
+    if col >= rect.left and col < rect.right then
+      if row >= rect.top and row < rect.bottom then return false end
+      if row == rect.bottom and rect.status > 0 and not rect.horizontal then return false end
     end
   end
-  return junctions.cells(active, all, function(row, col)
-    -- Never paint a buffer, winbar, or text-bearing statusline cell.
-    for _, rect in pairs(rects) do
-      if col >= rect.left and col < rect.right then
-        if row >= rect.top and row < rect.bottom then return false end
-        if row == rect.bottom and rect.status > 0 and not rect.horizontal then return false end
-      end
+  return row >= 0 and row < vim.o.lines and col >= 0 and col < vim.o.columns
+end
+
+local function shared_ranges(wins, rects, focused)
+  local all, active, covered = {}, {}, {}
+  for i = 1, #wins do
+    for j = i + 1, #wins do
+      local a, b = wins[i], wins[j]
+      pair(all, rects[a], rects[b], covered)
+      if a == focused or b == focused then pair(active, rects[a], rects[b], {}) end
     end
-    return row >= 0 and col >= 0
-  end)
+  end
+  return active, all, covered
 end
 
 function M.clear()
@@ -94,7 +100,7 @@ function M.clear()
   overlays = {}
 end
 
-local function paint(row, col, width, lines)
+local function paint(row, col, width, lines, highlight)
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -113,11 +119,54 @@ local function paint(row, col, width, lines)
   })
   if ok then
     -- Both immediate and scheduled redraws use the current adjustment state.
-    local hl = M.highlight()
+    local hl = highlight or M.highlight()
     vim.wo[win].winhighlight = "Normal:" .. hl .. ",NormalNC:" .. hl
     overlays[#overlays + 1] = { win = win }
   else
     pcall(vim.api.nvim_buf_delete, buf, { force = true })
+  end
+end
+
+-- A winbar already occupies a native row. Join its ends in the separator
+-- column, not on a neighbor's text, and hide only redundant separator cells.
+local function paint_winbar_joins(active, all, covered, rects, focused)
+  local points = {}
+  local function edge_points(row, left, right, straight)
+    for _, col in ipairs({ left - 1, right }) do
+      local key = row .. ":" .. col
+      if separator_cell(rects, row, col) then
+        points[key] = { row = row, col = col, straight = straight or (points[key] or {}).straight }
+      end
+    end
+  end
+  for _, range in ipairs(covered) do
+    local width = range.stop - range.start
+    paint(range.cell, range.start, width, { (" "):rep(width) }, "Normal")
+    edge_points(range.cell, range.start, range.stop, true)
+  end
+  for win, rect in pairs(rects) do
+    if rect.winbar then
+      add(all, "h", rect.left, rect.right, rect.top)
+      if win == focused then add(active, "h", rect.left, rect.right, rect.top) end
+      edge_points(rect.top, rect.left, rect.right)
+    end
+  end
+  -- Suppressing the old horizontal row can leave a one-cell hole in a
+  -- vertical seam. Bridge it before calculating the winbar's adjacent joins.
+  for _, point in pairs(points) do
+    if point.straight then
+      local connects, accent = junctions.vertical_bridge(active, all, point.row, point.col)
+      if connects then
+        add(all, "v", point.row, point.row + 1, point.col)
+        if accent then add(active, "v", point.row, point.row + 1, point.col) end
+      end
+    end
+  end
+  for _, point in pairs(points) do
+    local char, accent = junctions.glyph(active, all, point.row, point.col, point.straight)
+    if char then
+      paint(point.row, point.col, 1, { char }, accent and M.highlight() or "WinSeparator")
+    end
   end
 end
 
@@ -133,8 +182,14 @@ local function draw(options)
   -- Paint native horizontal separators, or an explicitly empty statusline
   -- in the no-final-statusline layout. Leave content-bearing lines untouched.
   local horizontal = vim.o.laststatus == 3 or (vim.o.laststatus == 0 and "blank")
-  local rects = boxes(wins, horizontal)
-  local ranges = focused_segments(active, wins, rects)
+  local winbar = options.boundary_mode == "winbar" and require("win_box.winbar")
+  local rects = boxes(wins, horizontal, winbar and winbar.manages)
+  local ranges, all, covered
+  if winbar or horizontal then
+    ranges, all, covered = shared_ranges(wins, rects, active)
+  else
+    ranges = focused_segments(active, wins, rects)
+  end
   for _, range in ipairs(ranges) do
     local vertical = range.axis == "v"
     local length = range.stop - range.start
@@ -151,9 +206,14 @@ local function draw(options)
       vertical and 1 or length, lines)
   end
   if horizontal then
-    for _, cell in ipairs(junction_cells(ranges, wins, rects)) do
+    for _, cell in ipairs(junctions.cells(ranges, all, function(row, col)
+      return separator_cell(rects, row, col)
+    end)) do
       paint(cell.row, cell.col, 1, { cell.char })
     end
+  end
+  if winbar then
+    paint_winbar_joins(ranges, all, covered, rects, active)
   end
 end
 

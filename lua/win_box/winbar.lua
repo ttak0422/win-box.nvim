@@ -15,6 +15,11 @@ function M.setup(config)
   end
 end
 
+function M.manages(win)
+  return options and vim.wo[win].winbar == format
+    and not vim.tbl_contains(options.ignore_filetypes, vim.bo[vim.api.nvim_win_get_buf(win)].filetype)
+end
+
 function M.render()
   local win = tonumber(vim.g.statusline_winid)
   if not win or not vim.api.nvim_win_is_valid(win) then return "" end

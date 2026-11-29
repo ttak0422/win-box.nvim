@@ -515,6 +515,78 @@ try:
     for win, expected in zip(headers, ["━ 100%猫.lua[+]", "─ right.lua", "─ lower.lua"]):
         assert top_rows[grids[win]].startswith(expected), top_rows
 
+    def winbar_seams(laststatus):
+        redraws.clear()
+        expected = lua("""
+          local laststatus = ...
+          vim.o.laststatus = laststatus
+          vim.o.statusline = "%="
+          vim.opt.fillchars:append({stl = "─", stlnc = "─"})
+          local top_left, _, lower = unpack(winbar_test)
+          local layout = require("win_box.layout")
+          local top, bottom = layout.rect(top_left), layout.rect(lower)
+          local cells = {}
+          require("win_box.boundary").draw({ boundary = true, boundary_mode = "winbar", ignore_filetypes = {} })
+          vim.cmd.redraw()
+          for _, w in ipairs(vim.api.nvim_list_wins()) do
+            local c = vim.api.nvim_win_get_config(w)
+            if c.zindex == 1 then
+              local text = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, 1, false)[1]
+              if c.col == top.right and c.width == 1 and c.height == 1 then
+                cells[#cells + 1] = {w, c.row, text}
+              elseif c.row == top.bottom and c.col == top.left and c.width == top.right - top.left then
+                assert(text:match("^ +$"), "redundant horizontal separator was not erased")
+                cells[#cells + 1] = {w, c.row, " "}
+              end
+            end
+          end
+          assert(#cells == 4, vim.inspect(cells))
+          local function at(row, char)
+            return vim.iter(cells):any(function(cell) return cell[2] == row and cell[3] == char end)
+          end
+          assert(at(top.top, "┱"), "top seam must end at the top winbar")
+          assert(at(top.bottom, "┃"), "old separator row must continue the vertical seam")
+          assert(at(bottom.top, "┦"), "lower winbar must join the continuing vertical seam")
+          return cells
+        """, laststatus)
+        tick()
+        grids, painted = {}, {}
+        for event in redraws:
+            if event[0] == "win_float_pos":
+                for grid, handle, *_ in event[1:]:
+                    if isinstance(handle, msgpack.ExtType):
+                        handle = msgpack.unpackb(handle.data)
+                    grids[handle] = grid
+            elif event[0] == "grid_line":
+                for grid, _row, _col, cells, *_ in event[1:]:
+                    painted.setdefault(grid, set()).update(cell[0] for cell in cells)
+        for win, _row, glyph in expected:
+            assert glyph in painted[grids[win]], (glyph, painted)
+
+    winbar_seams(0)
+    winbar_seams(3)
+
+    lua("""
+      local top_left, _, lower = unpack(winbar_test)
+      local boundary, layout = require("win_box.boundary"), require("win_box.layout")
+      local function separator_text()
+        boundary.draw({boundary = true, boundary_mode = "winbar", ignore_filetypes = {}})
+        local top = layout.rect(top_left)
+        for _, w in ipairs(vim.api.nvim_list_wins()) do
+          local c = vim.api.nvim_win_get_config(w)
+          if c.zindex == 1 and c.row == top.bottom and c.col == top.left and c.width > 1 then
+            return vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(w), 0, 1, false)[1]
+          end
+        end
+      end
+      vim.o.laststatus = 0
+      vim.wo[lower].winbar = "CUSTOM_BAR"
+      assert(separator_text():find("━", 1, true), "custom winbar must retain shared edge")
+      vim.wo[lower].winbar = ""
+      vim.wo[top_left].statusline = "CUSTOM_STATUS"
+      assert(separator_text() == nil, "text-bearing statusline must not be masked")
+      vim.wo[top_left].statusline = "%="
+    """)
     resize(lua("return vim.o.columns") + 12)
     lua("""
       local api = vim.api

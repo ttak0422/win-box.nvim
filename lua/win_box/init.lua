@@ -55,6 +55,13 @@ function M.setup(opts)
     group = group,
     callback = function() boundary.schedule(options) end,
   })
+  if options.boundary_mode == "winbar" then
+    vim.api.nvim_create_autocmd("OptionSet", {
+      group = group,
+      pattern = { "winbar", "laststatus", "statusline", "fillchars", "ambiwidth" },
+      callback = function() boundary.schedule(options) end,
+    })
+  end
   boundary.schedule(options)
 end
 
