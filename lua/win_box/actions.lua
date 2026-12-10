@@ -29,25 +29,73 @@ function M.focus(direction)
   return false
 end
 
+local function shrink_room(win, horizontal, leading)
+  local split_axis = horizontal and "row" or "col"
+  local floor = horizontal and vim.o.winminwidth or vim.o.winminheight
+  local function capacity(node)
+    if node[1] == "leaf" then
+      local id = node[2]
+      local info = vim.fn.getwininfo(id)[1]
+      -- Height here is the text area, excluding the winbar.
+      local size = horizontal and info.width or info.height
+      return math.max(0, size - math.max(floor, id == win and 1 or 0))
+    end
+    local parallel = node[1] == split_axis
+    local room = parallel and 0 or math.huge
+    for _, child in ipairs(node[2]) do
+      local available = capacity(child)
+      room = parallel and (room + available) or math.min(room, available)
+    end
+    return room
+  end
+
+  local function find(node)
+    if node[1] == "leaf" then
+      if node[2] == win then return capacity(node), false end
+      return
+    end
+    for i, child in ipairs(node[2]) do
+      local room, found_edge = find(child)
+      if room ~= nil then
+        if found_edge then return room, true end
+        if node[1] == split_axis and ((leading and i > 1) or (not leading and i < #node[2])) then
+          return room, true
+        end
+        return math.min(room, capacity(node)), false
+      end
+    end
+  end
+  local room, found_edge = find(vim.fn.winlayout())
+  return found_edge and room or 0
+end
+
 function M.resize(direction, amount)
   local key = direction_key(direction)
-  local horizontal = key == "h" or key == "l"
+  if not opposite[key] then return false end
   local win = vim.api.nvim_get_current_win()
-  local pos, neg = horizontal and "l" or "j", horizontal and "h" or "k"
-  local sign = key == pos and 1 or -1
-  if not neighbor(win, pos) then
-    if not neighbor(win, neg) then
-      return false
-    end
-    sign = -sign
-  end
+  local other = neighbor(win, key)
+  if not other then return false end
+
+  local horizontal = key == "h" or key == "l"
   local axis = horizontal and "width" or "height"
-  if not opposite[key] or vim.wo[win]["winfix" .. axis] then
-    return false
-  end
-  local get, set = vim.api["nvim_win_get_" .. axis], vim.api["nvim_win_set_" .. axis]
+  if vim.wo[win]["winfix" .. axis] then return false end
+
+  -- Vim drags the right or bottom edge of the owner. For the left/top
+  -- edge, that owner is the neighbor; don't resize the opposite edge.
+  local leading = key == "h" or key == "k"
+  local owner = leading and other or win
+  local drag = horizontal and vim.fn.win_move_separator or vim.fn.win_move_statusline
+  local get = vim.api["nvim_win_get_" .. axis]
   local size = get(win)
-  local ok = pcall(set, win, math.max(1, size + sign * (amount or 1)))
+  amount = amount or 1
+  if amount < 0 then
+    -- A native inward drag can take space from siblings on the far side
+    -- once this split group reaches its minimum. Stop before that happens.
+    amount = -math.min(-amount, shrink_room(win, horizontal, leading))
+  end
+  local offset = amount * (leading and -1 or 1)
+  if offset == 0 then return false end
+  local ok = pcall(drag, owner, offset)
   return ok and get(win) ~= size
 end
 
@@ -119,8 +167,9 @@ function M.adjust(redraw)
         return true
       elseif action == "cancel" then
         return false
-      elseif action and aliases[action] then
-        M.resize(action)
+      elseif action then
+        local shrink = action:match("^shrink_(.+)$")
+        M.resize(shrink or action, shrink and -1 or 1)
       end
     end
   end)

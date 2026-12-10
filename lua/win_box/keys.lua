@@ -6,6 +6,10 @@ local defaults = {
     down = { "j", "<Down>" },
     up = { "k", "<Up>" },
     right = { "l", "<Right>" },
+    shrink_left = "H",
+    shrink_down = "J",
+    shrink_up = "K",
+    shrink_right = "L",
     confirm = { "<CR>", "<NL>" },
     cancel = { "q", "<Esc>", "<C-C>" },
   },
@@ -14,7 +18,11 @@ local defaults = {
     cancel = { "<Esc>", "<C-C>" },
   },
 }
-local order = { "left", "down", "up", "right", "confirm", "cancel" }
+local order = {
+  "left", "down", "up", "right",
+  "shrink_left", "shrink_down", "shrink_up", "shrink_right",
+  "confirm", "cancel",
+}
 
 local function field(values, fallback, name)
   if values[name] == nil then return fallback[name] end
