@@ -96,6 +96,8 @@ try:
           vim.o.winborder = "single"
           vim.opt.fillchars:append({ vert = VERT, horiz = HORIZ })
           vim.o.ambiwidth = AMBI
+          -- Start with fresh grids so the UI sends their placement and size.
+          require("win_box.boundary").clear()
           require("win_box.boundary").draw({ boundary = true, ignore_filetypes = {} })
           vim.cmd.redraw()
           local result = {}
@@ -437,6 +439,32 @@ try:
     tick()
     width = lua("return vim.api.nvim_win_get_width(resize_origin)")
     columns = lua("return vim.o.columns")
+    def resize_overlays(group):
+        return lua("""
+          local group = ...
+          local overlays = {}
+          for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+            if vim.api.nvim_win_get_config(win).zindex == 1 then
+              assert(vim.wo[win].winhighlight == "Normal:" .. group .. ",NormalNC:" .. group)
+              overlays[#overlays + 1] = win
+            end
+          end
+          table.sort(overlays)
+          assert(#overlays > 0, "missing resize separators")
+          return overlays
+        """, group)
+
+    initial_overlays = resize_overlays("WinBoxBoundary")
+    rpc("nvim_input", ["<C-w>e"])
+    tick()
+    assert lua("return vim.api.nvim_win_get_width(resize_origin)") == width
+    assert lua("return vim.api.nvim_get_current_win() == resize_origin")
+    assert resize_overlays("WinBoxAdjustBoundary") == initial_overlays, "entry rebuilt visible separators"
+    rpc("nvim_input", ["<Esc>"])
+    tick()
+    assert lua("return accepted_resize == false and vim.api.nvim_win_get_width(resize_origin)") == width
+    assert resize_overlays("WinBoxBoundary") == initial_overlays, "exit rebuilt visible separators"
+
     rpc("nvim_input", ["<C-w>el"])
     tick()
     assert lua("return vim.api.nvim_win_get_width(resize_origin)") == width + 1
