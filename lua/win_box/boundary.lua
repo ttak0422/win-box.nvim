@@ -81,20 +81,41 @@ local function junction_cells(active, windows, rects)
   end)
 end
 
-function M.clear()
-  for _, item in ipairs(overlays) do
-    if vim.api.nvim_win_is_valid(item.win) then
-      pcall(vim.api.nvim_win_close, item.win, true)
+local function close_overlays(items)
+  for _, win in pairs(items) do
+    if vim.api.nvim_win_is_valid(win) then
+      pcall(vim.api.nvim_win_close, win, true)
     end
   end
+end
+
+function M.clear()
+  close_overlays(overlays)
   overlays = {}
 end
 
-local function paint(row, col, width, lines)
+local function paint(previous, row, col, width, height, char)
+  local hl = adjusting and "WinBoxAdjustBoundary" or "WinBoxBoundary"
+  local winhighlight = "Normal:" .. hl .. ",NormalNC:" .. hl
+  local key = table.concat({ vim.api.nvim_get_current_tabpage(), row, col, width, height, char }, ":")
+  local win = previous[key]
+  if win and vim.api.nvim_win_is_valid(win) then
+    -- Switching adjust mode only changes the highlight, not the visible grid.
+    previous[key], overlays[key] = nil, win
+    if vim.wo[win].winhighlight ~= winhighlight then
+      vim.wo[win].winhighlight = winhighlight
+    end
+    return
+  end
+  if overlays[key] then return end
+
+  local lines = {}
+  local line = char:rep(width)
+  for i = 1, height do lines[i] = line end
   local buf = vim.api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = "wipe"
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  local ok, win = pcall(vim.api.nvim_open_win, buf, false, {
+  local ok, new_win = pcall(vim.api.nvim_open_win, buf, false, {
     relative = "editor",
     row = row,
     col = col,
@@ -108,17 +129,14 @@ local function paint(row, col, width, lines)
     noautocmd = true,
   })
   if ok then
-    -- Both immediate and scheduled redraws use the current adjustment state.
-    local hl = adjusting and "WinBoxAdjustBoundary" or "WinBoxBoundary"
-    vim.wo[win].winhighlight = "Normal:" .. hl .. ",NormalNC:" .. hl
-    overlays[#overlays + 1] = { win = win }
+    overlays[key] = new_win
+    vim.wo[new_win].winhighlight = winhighlight
   else
     pcall(vim.api.nvim_buf_delete, buf, { force = true })
   end
 end
 
-local function draw(options)
-  M.clear()
+local function draw(options, previous)
   local wins = layout.windows()
   local active = vim.api.nvim_get_current_win()
   if not options.boundary or not vim.tbl_contains(wins, active) or #wins < 2
@@ -139,23 +157,22 @@ local function draw(options)
       local fallback = fill[vertical and "vert" or "horiz"]
       char = fallback and vim.fn.strdisplaywidth(fallback) == 1 and fallback or (vertical and "|" or "-")
     end
-    local lines = {}
-    for i = 1, vertical and length or 1 do
-      lines[i] = vertical and char or char:rep(length)
-    end
-    paint(vertical and range.start or range.cell, vertical and range.cell or range.start,
-      vertical and 1 or length, lines)
+    paint(previous, vertical and range.start or range.cell, vertical and range.cell or range.start,
+      vertical and 1 or length, vertical and length or 1, char)
   end
   if horizontal then
     for _, cell in ipairs(junction_cells(ranges, wins, rects)) do
-      paint(cell.row, cell.col, 1, { cell.char })
+      paint(previous, cell.row, cell.col, 1, 1, cell.char)
     end
   end
 end
 
 function M.draw(options)
   drawing = true
-  local ok, err = pcall(draw, options)
+  local previous = overlays
+  overlays = {}
+  local ok, err = pcall(draw, options, previous)
+  close_overlays(previous)
   drawing = false
   if not ok then
     vim.notify("win-box boundary: " .. tostring(err), vim.log.levels.WARN)
