@@ -240,4 +240,120 @@ assert(vim.deep_equal(vim.fn.winlayout(), { "row", {
   { "col", { { "leaf", b }, { "leaf", a } } }, { "leaf", c },
 } }))
 
+-- A center split has distinct boundaries on all four sides. Moving one
+-- boundary must leave the opposite boundary and focus alone.
+vim.cmd.tabnew()
+wb.setup({ boundary = false, keep_ratio = false })
+vim.o.equalalways = false
+vim.o.laststatus = 3
+local side_left = win()
+vim.cmd("rightbelow vnew")
+local center = win()
+vim.cmd("rightbelow vnew")
+local side_right = win()
+api.nvim_set_current_win(center)
+vim.cmd("aboveleft new")
+local side_top = win()
+api.nvim_set_current_win(center)
+vim.cmd("belowright new")
+local side_bottom = win()
+api.nvim_set_current_win(center)
+vim.cmd("wincmd =")
+local middle = layout.rect(center)
+for _, edge in ipairs({
+  { "h", "left", -1 },
+  { "j", "bottom", 1 },
+  { "k", "top", -1 },
+  { "l", "right", 1 },
+}) do
+  local key, field, delta = unpack(edge)
+  local grown = vim.deepcopy(middle)
+  grown[field] = grown[field] + delta
+  keys(key .. "<CR>")
+  assert(wb.adjust() and win() == center)
+  assert(vim.deep_equal(layout.rect(center), grown), key .. " must grow its own edge")
+  keys(key:upper() .. "<CR>")
+  assert(wb.adjust() and win() == center)
+  assert(vim.deep_equal(layout.rect(center), middle), key:upper() .. " must shrink the same edge")
+end
+keys("hJKlq")
+local original = layout.snapshot()
+assert(not wb.adjust() and win() == center)
+assert(vim.deep_equal(layout.snapshot(), original), "cancel must restore every resized edge")
+
+for _, item in ipairs({
+  { side_left, "left", "h" }, { side_right, "right", "l" },
+  { side_top, "up", "k" }, { side_bottom, "down", "j" },
+}) do
+  api.nvim_set_current_win(item[1])
+  local before = layout.snapshot()
+  local cmdheight = vim.o.cmdheight
+  assert(not wb.resize(item[2], 3) and not wb.resize(item[2], -3))
+  keys(item[3] .. item[3]:upper() .. "<CR>")
+  assert(wb.adjust() and vim.deep_equal(layout.snapshot(), before))
+  assert(vim.o.cmdheight == cmdheight, "outer edge must not move the command area")
+end
+api.nvim_set_current_win(center)
+vim.wo[center].winfixwidth = true
+assert(not wb.resize("left") and not wb.resize("right", -1))
+assert(vim.deep_equal(layout.rect(center), middle))
+vim.wo[center].winfixwidth = false
+wb.setup({ boundary = false, keys = { adjust = { shrink_left = "A", shrink_right = false } } })
+keys("HL<CR>")
+assert(wb.adjust() and vim.deep_equal(layout.rect(center), middle))
+keys("A<CR>")
+assert(wb.adjust() and layout.rect(center).left == middle.left + 1)
+
+-- Native separator drags can consume room from uninvolved siblings if the
+-- active split (or its enclosing split group) cannot give up any more room.
+wb.setup({ boundary = false, keep_ratio = false })
+vim.o.winminwidth, vim.o.winwidth = 5, 5
+vim.o.winminheight, vim.o.winheight = 2, 2
+local function geometry()
+  local result = {}
+  for _, id in ipairs(layout.windows()) do result[id] = layout.rect(id) end
+  return result
+end
+for _, axis in ipairs({
+  { "width", "rightbelow vnew", "right", "L", 5 },
+  { "height", "rightbelow new", "down", "J", 2 },
+}) do
+  local dimension, split, edge, key, minimum = unpack(axis)
+  vim.cmd.tabnew()
+  local before_win = win()
+  vim.cmd(split)
+  local constrained = win()
+  vim.cmd(split)
+  api.nvim_set_current_win(constrained)
+  if dimension == "height" then vim.wo[constrained].winbar = "Title" end
+  local min_total = minimum + (dimension == "height" and 1 or 0)
+  api["nvim_win_set_" .. dimension](constrained, min_total + 2)
+  local before_far = layout.rect(before_win)
+  assert(wb.resize(edge, -15))
+  assert(api["nvim_win_get_" .. dimension](constrained) == min_total)
+  assert(vim.deep_equal(layout.rect(before_win), before_far))
+  local before = geometry()
+  keys(key .. "<CR>")
+  assert(wb.adjust() and win() == constrained and vim.deep_equal(geometry(), before))
+end
+
+-- A wider active leaf can still be constrained by the adjacent row
+-- within its own column. Leave the far sibling unchanged in this case.
+vim.cmd.tabnew()
+vim.cmd("rightbelow vnew")
+local stacked = win()
+vim.cmd("rightbelow vnew")
+api.nvim_set_current_win(stacked)
+vim.cmd("rightbelow new")
+local low = win()
+vim.cmd("rightbelow vnew")
+local low_right = win()
+api.nvim_win_set_width(low, 5)
+api.nvim_win_set_width(low_right, 5)
+api.nvim_set_current_win(stacked)
+api.nvim_win_set_width(stacked, 11)
+local nested_before = geometry()
+assert(not wb.resize("right", -1))
+assert(vim.deep_equal(geometry(), nested_before))
+
 print("win-box smoke: maps, colors, pick, adjust, edges, directional moves, swaps and modal key configuration")

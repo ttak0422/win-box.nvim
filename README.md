@@ -45,6 +45,7 @@ win_box.setup({
       down = { "s", "<Down>" },
       up = { "w", "<Up>" },
       right = { "d", "<Right>" },
+      shrink_left = "A", -- shrink from the left edge
       confirm = "<CR>",
       cancel = { "x", "<Esc>" },
     },
@@ -56,9 +57,11 @@ win_box.setup({
 })
 ```
 
-The default resize bindings are `h/j/k/l` and arrows, Enter for confirm,
-and `q`, Escape or Ctrl-C for cancel. At least one
-confirm or cancel key is required. Keys must not overlap between actions.
+In resize mode, `h/j/k/l` (or arrows) grow the focused split toward the
+corresponding edge. `H/J/K/L` shrink it from that same edge. An outside edge
+with no neighboring split does nothing. Enter confirms, and `q`, Escape or
+Ctrl-C cancels. At least one confirm or cancel key is required, and keys must
+not overlap between actions.
 The picker lists windows with configurable labels; any key without a label
 cancels it. Set `keys.picker.labels = false` to disable label selection; operations
 given an explicit target still work.
@@ -66,8 +69,8 @@ given an explicit target still work.
 ## Operations
 
 - `pick()`: display labels in the current tab's split windows. Enter a label to focus it, or Escape to cancel.
-- `adjust()`: resize the current split with `hjkl` or arrow keys. Changes take effect immediately. Enter keeps them; `q` or Escape restores the original sizes.
-- `focus(dir)`, `resize(dir, amount)`: act on the current split. Directions are `left`, `down`, `up`, `right` (or `hjkl`).
+- `adjust()`: enter resize mode. Changes take effect immediately; cancel restores the original sizes.
+- `focus(dir)`, `resize(dir, amount)`: act on the current split. Directions are `left`, `down`, `up`, `right` (or `hjkl`). A positive amount grows toward the named edge; a negative amount shrinks from it. The default amount is one cell.
 - `move(dir)`: shift the focused window one step through the split hierarchy, optionally forming a new row or column. This does not select a swap target. The original window retains focus.
 - `swap([target])` / `swap_windows([target])`: exchange whole windows, including across split groups. Omit the target to show the picker; a window ID or direction can also be passed. If the available space cannot accommodate the temporary split anchors, the operation returns false without swapping buffers instead.
 - `swap_buffers([target])`: exchange only buffers and views. Does not bypass fixed buffers or discard buffers with destructive `bufhidden` settings.

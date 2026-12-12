@@ -465,6 +465,13 @@ try:
     tick()
     assert lua("return accepted_resize == false and vim.api.nvim_get_current_win() == resize_origin")
     assert lua("return vim.api.nvim_win_get_width(resize_origin)") == width + 1
+
+    # Shift-L subtracts from the same right edge through the shipped entry key.
+    rpc("nvim_input", ["<C-w>eL<CR>"])
+    tick()
+    assert lua("return accepted_resize == true and vim.api.nvim_get_current_win() == resize_origin")
+    assert lua("return vim.api.nvim_win_get_width(resize_origin)") == width
+    assert lua("return vim.api.nvim_win_get_width(resize_bottom)") == width
     print("win-box multigrid: shared edges/joins, UI2 resize/ratio, HUD/status guard, framed ANSI Compact and fallback")
 finally:
     p.terminate()
