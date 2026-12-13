@@ -12,6 +12,8 @@ p = subprocess.Popen(
 reader = msgpack.Unpacker(raw=False)
 sequence = 0
 redraws = []
+# Highlight IDs outlive independent redraw batches.
+fg_by_attr = {}
 
 
 def rpc(method, args):
@@ -23,6 +25,10 @@ def rpc(method, args):
         for reply in reader:
             if reply[0] == 2 and reply[1] == "redraw":
                 redraws.extend(reply[2])
+                for event in reply[2]:
+                    if event[0] == "hl_attr_define":
+                        for attr, rgb, _, _ in event[1:]:
+                            fg_by_attr[attr] = rgb.get("foreground")
             if reply[0] == 1 and reply[1] == sequence:
                 if reply[2]:
                     raise AssertionError(reply[2])
@@ -190,8 +196,19 @@ try:
     """)
     tick()
     assert horizontal_overlays() == 0
-    # Highlight IDs outlive independent redraw batches.
-    fg_by_attr = {}
+    def separator_cells():
+        seen = []
+        for event in redraws:
+            if event[0] == "grid_line":
+                for row in event[1:]:
+                    attr = 0
+                    for cell in row[3]:
+                        if len(cell) > 1:
+                            attr = cell[1]
+                        if cell[0] in {"┃", "━", "┩"}:
+                            seen.append((cell[0], fg_by_attr.get(attr)))
+        return seen
+
     # Check the separator cells sent to a UI while adjust is waiting for keys.
     def check_resize_boundary(exit_key, enabled=True, ignored=False):
         redraws.clear()
@@ -246,19 +263,7 @@ try:
           assert(vim.wo[left].winbar == "WINBOX_RESIZE_HUD")
           return accepted
         """, enabled, ignored, "\r" if exit_key == "<CR>" else exit_key)
-        seen = []
-        for event in redraws:
-            if event[0] == "hl_attr_define":
-                for attr, rgb, _, _ in event[1:]:
-                    fg_by_attr[attr] = rgb.get("foreground")
-            elif event[0] == "grid_line":
-                for row in event[1:]:
-                    attr = 0
-                    for cell in row[3]:
-                        if len(cell) > 1:
-                            attr = cell[1]
-                        if cell[0] in {"┃", "━", "┩"}:
-                            seen.append(fg_by_attr.get(attr))
+        seen = [color for _, color in separator_cells()]
         if enabled and not ignored:
             expect = [color for i, color in enumerate(seen) if i == 0 or color != seen[i - 1]]
             assert 0xFA8013 in expect and expect[-1] == 0x126598, expect
@@ -432,6 +437,8 @@ try:
       local wb = require("win_box")
       wb.setup()
       assert(vim.api.nvim_get_hl(0, { name = "WinBoxAdjustBoundary", link = true }).link == "DiagnosticWarn")
+      vim.api.nvim_set_hl(0, "DiagnosticWarn", { fg = "#e5c07b" })
+      vim.keymap.set("n", "<C-e>", wb.adjust, { silent = true })
       vim.keymap.set("n", "<C-w>e", function()
         _G.accepted_resize = wb.adjust()
       end)
@@ -453,6 +460,22 @@ try:
           assert(#overlays > 0, "missing resize separators")
           return overlays
         """, group)
+
+    # Check what actually reaches the UI before any directional input.
+    redraws.clear()
+    rpc("nvim_input", ["<C-e>"])
+    tick()
+    expected = {(glyph, 0xE5C07B) for glyph in "┃━┩"}
+    assert set(separator_cells()) == expected, separator_cells()
+    # A float cleanup during getcharstr() triggers a scheduled WinClosed draw.
+    # New windows with the right winhighlight can still be invisible to the UI.
+    redraws.clear()
+    lua("require('win_box.boundary').clear()")
+    tick()
+    assert set(separator_cells()) == expected, separator_cells()
+    assert lua("return vim.api.nvim_win_get_width(resize_origin)") == width
+    rpc("nvim_input", ["<Esc>"])
+    tick()
 
     initial_overlays = resize_overlays("WinBoxBoundary")
     rpc("nvim_input", ["<C-w>e"])

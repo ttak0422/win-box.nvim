@@ -188,6 +188,9 @@ function M.schedule(options)
       local latest = pending_options
       pending_options = nil
       M.draw(latest)
+      -- getcharstr() can process scheduled updates without painting the new
+      -- grids until the next key. Flush them while resize mode is waiting.
+      if adjusting then vim.cmd.redraw() end
     end)
   end
 end
